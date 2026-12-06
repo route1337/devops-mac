@@ -13,18 +13,16 @@
 # See LICENSE
 #
 
-# Check if Apple Silicon
-if [ "$(uname -m)" == "arm64" ]; then
-	IS_ARM=1
-	BREW_BIN_PATH="/opt/homebrew/bin"
-  ConsoleUser="$( echo "show State:/Users/ConsoleUser" | scutil | awk '/Name :/ && ! /loginwindow/ { print $3 }' )"
-else
-	IS_ARM=0
-	BREW_BIN_PATH="/usr/local/bin"
-  ConsoleUser="$(/usr/bin/python -c 'from SystemConfiguration import SCDynamicStoreCopyConsoleUser; import sys; username = (SCDynamicStoreCopyConsoleUser(None, None, None) or [None])[0]; username = [username,""][username in [u"loginwindow", None, u""]]; sys.stdout.write(username + "\n");')"
+# Apple Silicon only
+if [ "$(uname -m)" != "arm64" ]; then
+	echo "ERROR: This script only supports Apple Silicon Macs!"
+	exit 1
 fi
+BREW_BIN_PATH="/opt/homebrew/bin"
+BREW_REPO="/opt/homebrew"
+ConsoleUser="$( echo "show State:/Users/ConsoleUser" | scutil | awk '/Name :/ && ! /loginwindow/ { print $3 }' )"
 
-echo "This script will configure macOS 15+ for DevOps."
+echo "This script will configure macOS 26+ for DevOps."
 echo "You will be prompted for your password during several steps!"
 read -p "Press [ENTER] to install and configure this Mac for development use!"
 
@@ -78,37 +76,68 @@ fi
 ### END INSTALL XCODE ###
 
 ### INSTALL HOMEBREW ###
-echo "Checking if Homebrew is installed..."
-if test ! "$(sudo -u ${ConsoleUser} which brew)"; then
-    if [[ "$IS_ARM" == 0 ]];then
-      echo "Installing x86_64 Homebrew..."
-      /bin/mkdir -p /usr/local/bin
-      /bin/chmod u+rwx /usr/local/bin
-      /bin/chmod g+rwx /usr/local/bin
-      /bin/mkdir -p /usr/local/etc /usr/local/include /usr/local/lib /usr/local/sbin /usr/local/share /usr/local/var /usr/local/opt /usr/local/share/zsh /usr/local/share/zsh/site-functions /usr/local/var/homebrew /usr/local/var/homebrew/linked /usr/local/Cellar /usr/local/Caskroom /usr/local/Homebrew /usr/local/Frameworks
-      /bin/chmod 755 /usr/local/share/zsh /usr/local/share/zsh/site-functions
-      /bin/chmod g+rwx /usr/local/bin /usr/local/etc /usr/local/include /usr/local/lib /usr/local/sbin /usr/local/share /usr/local/var /usr/local/opt /usr/local/share/zsh /usr/local/share/zsh/site-functions /usr/local/var/homebrew /usr/local/var/homebrew/linked /usr/local/Cellar /usr/local/Caskroom /usr/local/Homebrew /usr/local/Frameworks
-      /bin/chmod 755 /usr/local/share/zsh /usr/local/share/zsh/site-functions
-      /usr/sbin/chown ${ConsoleUser} /usr/local/bin /usr/local/etc /usr/local/include /usr/local/lib /usr/local/sbin /usr/local/share /usr/local/var /usr/local/opt /usr/local/share/zsh /usr/local/share/zsh/site-functions /usr/local/var/homebrew /usr/local/var/homebrew/linked /usr/local/Cellar /usr/local/Caskroom /usr/local/Homebrew /usr/local/Frameworks
-      /usr/bin/chgrp admin /usr/local/bin /usr/local/etc /usr/local/include /usr/local/lib /usr/local/sbin /usr/local/share /usr/local/var /usr/local/opt /usr/local/share/zsh /usr/local/share/zsh/site-functions /usr/local/var/homebrew /usr/local/var/homebrew/linked /usr/local/Cellar /usr/local/Caskroom /usr/local/Homebrew /usr/local/Frameworks
-      /bin/mkdir -p /Users/${ConsoleUser}/Library/Caches/Homebrew
-      /bin/chmod g+rwx /Users/${ConsoleUser}/Library/Caches/Homebrew
-      /usr/sbin/chown ${ConsoleUser} /Users/${ConsoleUser}/Library/Caches/Homebrew
-      /bin/mkdir -p /Library/Caches/Homebrew
-      /bin/chmod g+rwx /Library/Caches/Homebrew
-      /usr/sbin/chown ${ConsoleUser} /Library/Caches/Homebrew
-    else:
-      echo "Installing arm64 Homebrew..."
-      /bin/mkdir -p /opt/homebrew
-      /bin/chmod u+rwx /opt/homebrew
-      /usr/sbin/chown ${ConsoleUser} /opt/homebrew
-    fi
-    sudo -H -u ${ConsoleUser} /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/master/install.sh)"
-    echo "Disabling Homebrew analytics..."
-    sudo -H -iu ${ConsoleUser} ${BREW_BIN_PATH}/brew analytics off
-else
-    echo "Homebrew already installed."
+if [[ -z "${ConsoleUser}" ]]; then
+    echo "No console user is logged in. Exiting."
+    exit 1
 fi
+
+# If full Xcode is installed and selected, git (and therefore Homebrew) refuses to run until
+# Xcode's license is accepted. Accept it non-interactively and finish first-launch setup.
+developer_dir="$(/usr/bin/xcode-select -p 2>/dev/null)"
+if [[ "${developer_dir}" == *".app/Contents/Developer" ]]; then
+    echo "Xcode is the active developer directory (${developer_dir}). Accepting the Xcode license..."
+    /usr/bin/xcodebuild -license accept
+    /usr/bin/xcodebuild -runFirstLaunch
+fi
+
+echo "Checking if Homebrew is installed..."
+if [[ -x "${BREW_REPO}/bin/brew" && -d "${BREW_REPO}/.git" ]]; then
+    echo "Homebrew already installed."
+elif [[ -x "${BREW_REPO}/bin/brew" ]]; then
+    # Old tarball-based installs aren't git checkouts, and current Homebrew refuses to run from them.
+    # Convert in place to a checkout of main (Cellar etc. are git-ignored, so installed packages are kept).
+    echo "Found a Homebrew install that is not a git checkout. Converting it to a git checkout of main..."
+    /usr/sbin/chown "${ConsoleUser}" "${BREW_REPO}"
+    for git_args in "init -q" \
+                    "config remote.origin.url https://github.com/Homebrew/brew" \
+                    "config remote.origin.fetch +refs/heads/*:refs/remotes/origin/*" \
+                    "fetch --force --tags origin" \
+                    "checkout -q -f -B main origin/main" \
+                    "branch -q -u origin/main main"; do
+        # shellcheck disable=SC2086
+        if ! (set -f; cd /tmp/ && sudo -H -u "${ConsoleUser}" /usr/bin/git -C "${BREW_REPO}" ${git_args}); then
+            echo "Failed to convert Homebrew (git ${git_args}). Exiting."
+            exit 1
+        fi
+    done
+else
+    # Pre-create the prefix owned by the user so the official installer needs fewer sudo prompts
+    echo "Installing Homebrew..."
+    /bin/mkdir -p /opt/homebrew
+    /usr/sbin/chown "${ConsoleUser}":admin /opt/homebrew
+    /bin/chmod u+rwx,g+rwx /opt/homebrew
+    /bin/mkdir -p "/Users/${ConsoleUser}/Library/Caches/Homebrew" /Library/Caches/Homebrew
+    /usr/sbin/chown "${ConsoleUser}" "/Users/${ConsoleUser}/Library/Caches/Homebrew" /Library/Caches/Homebrew
+    /bin/chmod g+rwx "/Users/${ConsoleUser}/Library/Caches/Homebrew" /Library/Caches/Homebrew
+
+    # Official installer (Homebrew retired the master branch, so use HEAD)
+    if ! brew_installer="$(/usr/bin/curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; then
+        echo "Failed to download the Homebrew installer. Exiting."
+        exit 1
+    fi
+    if ! sudo -H -u "${ConsoleUser}" /bin/bash -c "${brew_installer}"; then
+        echo "The Homebrew installer failed. Exiting."
+        exit 1
+    fi
+fi
+
+# Make sure brew works before moving on to Ansible
+if ! sudo -H -iu "${ConsoleUser}" "${BREW_BIN_PATH}/brew" update </dev/null; then
+    echo "brew update failed. Exiting."
+    exit 1
+fi
+echo "Disabling Homebrew analytics..."
+sudo -H -iu "${ConsoleUser}" "${BREW_BIN_PATH}/brew" analytics off </dev/null
 ### END INSTALL HOMEBREW ###
 
 ### INSTALL AND RUN ANSIBLE ###

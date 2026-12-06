@@ -2,6 +2,15 @@ macOS DevOps Configurator: Changelog
 ====================================
 A list of all the changes made to this repo and the code it contains
 
+Version 0.4.0
+-------------
+
+1. Install Homebrew from the official installer's `HEAD` URL, since Homebrew retired the `master` branch the script was using
+2. Remove Intel support (Apple has deprecated Intel Macs); the script now exits on non-Apple Silicon Macs
+3. Convert old tarball-based Homebrew installs to a git checkout of `main`, since current Homebrew refuses to run from them
+4. Accept the Xcode license when full Xcode is installed, since `git` and `brew` refuse to run until it is accepted
+5. Stop before running Ansible if Homebrew fails to install or update
+
 Version 0.3.3
 -------------
 
