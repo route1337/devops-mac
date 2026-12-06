@@ -19,9 +19,9 @@ Requirements
 ------------
 To configure a machine you must have the following:
 
-1. macOS Sequoia (15.0) or later (This may work on earlier versions, but only the latest is tested)
-2. The account you're using must be an Admin
-3. Internet access
+1. An Apple Silicon Mac (Intel Macs are no longer supported)
+2. macOS Sequoia (26.0) or later (This may work on earlier versions, but only the latest is tested)
+3. The account you're using must be an Admin
 
 How To Run
 ----------
